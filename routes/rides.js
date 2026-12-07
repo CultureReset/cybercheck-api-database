@@ -456,7 +456,7 @@ router.post('/inbound-sms', async (req, res) => {
 // ─────────────────────────────────────────────────────────────
 router.get('/expire', async (req, res) => {
   const secret = process.env.CRON_SECRET;
-  if (secret && req.headers['x-cron-secret'] !== secret) {
+  if (!secret || req.headers['x-cron-secret'] !== secret) {
     return res.status(401).json({ error: 'Unauthorized' });
   }
 

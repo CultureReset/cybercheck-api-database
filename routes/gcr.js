@@ -2139,8 +2139,14 @@ function verifyAdminToken(req) {
     const authHeader = req.headers['authorization'] || '';
     const token = authHeader.replace('Bearer ', '').trim();
     if (!token) return null;
+    // Fail closed: without the Supabase JWT secret no token can be verified.
+    const secret = process.env.SUPABASE_JWT_SECRET;
+    if (!secret) {
+        console.error('[gcr] SUPABASE_JWT_SECRET is not set; rejecting admin token');
+        return null;
+    }
     try {
-        const payload = JSON.parse(Buffer.from(token.split('.')[1], 'base64').toString());
+        const payload = require('jsonwebtoken').verify(token, secret, { algorithms: ['HS256'] });
         if (payload.role === 'admin') return payload;
     } catch(e) {}
     return null;

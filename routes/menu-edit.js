@@ -4,12 +4,15 @@ const { createClient } = require('@supabase/supabase-js');
 
 const db = createClient(process.env.GCR_SUPABASE_URL, process.env.GCR_SUPABASE_KEY);
 
-// Simple passcode validation
-const PASSCODE = '1234'; // TODO: make this configurable per entity
-
+// Simple passcode validation. The passcode comes from MENU_EDIT_PASSCODE;
+// if it is unset every request is refused (fail closed).
 function validatePasscode(req, res, next) {
+  const expected = process.env.MENU_EDIT_PASSCODE;
+  if (!expected) {
+    return res.status(503).json({ error: 'Menu editing is not configured' });
+  }
   const passcode = req.headers['x-link-passcode'];
-  if (passcode !== PASSCODE) {
+  if (passcode !== expected) {
     return res.status(401).json({ error: 'Invalid passcode' });
   }
   next();

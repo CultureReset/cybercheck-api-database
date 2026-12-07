@@ -3031,7 +3031,7 @@ router.post('/waivers/send-link', async (req, res) => {
 // ═══════════════════════════════════════════════════════════════════════════════
 router.get('/waivers/send-reminders', async (req, res) => {
     const secret = process.env.CRON_SECRET;
-    if (secret && req.headers['authorization'] !== 'Bearer ' + secret) {
+    if (!secret || req.headers['authorization'] !== 'Bearer ' + secret) {
         return res.status(401).json({ error: 'Unauthorized' });
     }
 
