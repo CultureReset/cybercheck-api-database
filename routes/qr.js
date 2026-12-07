@@ -700,14 +700,14 @@ async function buildAndSendDigest(period) {
 
 router.get('/digest/daily', async (req, res) => {
     const secret = process.env.CRON_SECRET;
-    if (secret && req.headers['authorization'] !== 'Bearer ' + secret) return res.status(401).json({ error: 'Unauthorized' });
+    if (!secret || req.headers['authorization'] !== 'Bearer ' + secret) return res.status(401).json({ error: 'Unauthorized' });
     const result = await buildAndSendDigest('daily').catch(e => ({ error: e.message }));
     res.json(result);
 });
 
 router.get('/digest/weekly', async (req, res) => {
     const secret = process.env.CRON_SECRET;
-    if (secret && req.headers['authorization'] !== 'Bearer ' + secret) return res.status(401).json({ error: 'Unauthorized' });
+    if (!secret || req.headers['authorization'] !== 'Bearer ' + secret) return res.status(401).json({ error: 'Unauthorized' });
     const result = await buildAndSendDigest('weekly').catch(e => ({ error: e.message }));
     res.json(result);
 });

@@ -14,6 +14,22 @@ const supabase = require('../db');
 const router  = express.Router();
 const { sendSms } = require('../utils/sms');
 const getGcrDb = require('../gcr-db');
+const { authRequired } = require('../middleware/auth');
+
+// Dashboard SMS routes: require a login, and non-admin users may only act on
+// their own site (req.siteId set by authRequired). Admins may pass any site_id.
+function smsAuth(req, res, next) {
+    authRequired(req, res, () => {
+        if (req.role === 'admin') return next();
+        if (!req.siteId) return res.status(403).json({ error: 'Site access required' });
+        const requested = (req.body && req.body.site_id) || (req.query && req.query.site_id);
+        if (requested && String(requested) !== String(req.siteId)) {
+            return res.status(403).json({ error: 'Forbidden for this site' });
+        }
+        if (req.body && typeof req.body === 'object' && !req.body.site_id) req.body.site_id = req.siteId;
+        next();
+    });
+}
 function _gcrDb() { try { return getGcrDb(); } catch(e) { return null; } }
 
 // ── Helper: route inbound message to correct business ─────────────────────────
@@ -246,7 +262,7 @@ router.post('/inbound', express.urlencoded({ extended: false }), async (req, res
 // POST /api/sms/reply — owner replies from dashboard
 // Body: { customer_phone, body, site_id }
 // ═══════════════════════════════════════════════════════════════════════════════
-router.post('/reply', async (req, res) => {
+router.post('/reply', smsAuth, async (req, res) => {
     const { customer_phone, body, site_id } = req.body;
     if (!customer_phone || !body || !site_id) {
         return res.status(400).json({ error: 'customer_phone, body, site_id required' });
@@ -284,7 +300,7 @@ router.post('/reply', async (req, res) => {
 // GET /api/sms/inbox?site_id=xxx — conversation thread list
 // Returns one row per unique customer_phone, most recent message + unread count
 // ═══════════════════════════════════════════════════════════════════════════════
-router.get('/inbox', async (req, res) => {
+router.get('/inbox', smsAuth, async (req, res) => {
     const siteId = req.query.site_id || req.siteId;
     if (!siteId) return res.status(400).json({ error: 'site_id required' });
 
@@ -330,7 +346,7 @@ router.get('/inbox', async (req, res) => {
 // ═══════════════════════════════════════════════════════════════════════════════
 // GET /api/sms/thread/:phone — full message history with one customer
 // ═══════════════════════════════════════════════════════════════════════════════
-router.get('/thread/:phone', async (req, res) => {
+router.get('/thread/:phone', smsAuth, async (req, res) => {
     const siteId = req.query.site_id || req.siteId;
     const phone  = req.params.phone;
     if (!siteId) return res.status(400).json({ error: 'site_id required' });
@@ -362,7 +378,7 @@ router.get('/thread/:phone', async (req, res) => {
 // Body: { site_id, to, body, message_type, related_id }
 // Called by: booking confirmation, loyalty signup, review request, promo blast
 // ═══════════════════════════════════════════════════════════════════════════════
-router.post('/send', async (req, res) => {
+router.post('/send', smsAuth, async (req, res) => {
     const { site_id, to, body, message_type, related_id } = req.body;
     if (!site_id || !to || !body) {
         return res.status(400).json({ error: 'site_id, to, body required' });
@@ -392,7 +408,7 @@ router.post('/send', async (req, res) => {
 // POST /api/sms/blast — send promo to multiple customers
 // Body: { site_id, phones: [...], body, message_type }
 // ═══════════════════════════════════════════════════════════════════════════════
-router.post('/blast', async (req, res) => {
+router.post('/blast', smsAuth, async (req, res) => {
     const { site_id, phones, body, message_type } = req.body;
     if (!site_id || !phones?.length || !body) {
         return res.status(400).json({ error: 'site_id, phones[], body required' });
@@ -434,7 +450,7 @@ router.post('/blast', async (req, res) => {
 router.get('/send-reminders', async (req, res) => {
     // Verify Vercel cron secret
     const secret = process.env.CRON_SECRET;
-    if (secret && req.headers['authorization'] !== 'Bearer ' + secret) {
+    if (!secret || req.headers['authorization'] !== 'Bearer ' + secret) {
         return res.status(401).json({ error: 'Unauthorized' });
     }
 
@@ -504,7 +520,7 @@ router.get('/send-reminders', async (req, res) => {
 router.post('/send-day-of-waivers', async (req, res) => {
     // Simple shared secret check
     const cronSecret = process.env.CRON_SECRET;
-    if (cronSecret && req.headers['x-cron-secret'] !== cronSecret) {
+    if (!cronSecret || req.headers['x-cron-secret'] !== cronSecret) {
         return res.status(401).json({ error: 'Unauthorized' });
     }
 
@@ -616,7 +632,7 @@ router.post('/send-day-of-waivers', async (req, res) => {
 // ═══════════════════════════════════════════════════════════════════════════════
 router.get('/send-daily-menu-prompts', async (req, res) => {
     const secret = process.env.CRON_SECRET;
-    if (secret && req.headers['authorization'] !== 'Bearer ' + secret) {
+    if (!secret || req.headers['authorization'] !== 'Bearer ' + secret) {
         return res.status(401).json({ error: 'Unauthorized' });
     }
 

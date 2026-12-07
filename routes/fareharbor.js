@@ -316,7 +316,7 @@ router.post('/sync', authRequired, async (req, res) => {
 // ─────────────────────────────────────────────────────────────
 router.get('/sync-all', async (req, res) => {
   const secret = process.env.CRON_SECRET;
-  if (secret && req.headers['x-cron-secret'] !== secret) {
+  if (!secret || req.headers['x-cron-secret'] !== secret) {
     return res.status(401).json({ error: 'Unauthorized' });
   }
 
