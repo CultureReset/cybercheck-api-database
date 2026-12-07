@@ -2,9 +2,9 @@
 
 **What it is.** The Express backend for CyberCheck, Gulf Coast Radar (GCR) and Trip Swipe, deployed on Vercel. It is also a large working folder of scraping, matching, de-duplication and import scripts, plus the scraped data they produced (about 490 MB checked out, 3,494 tracked files).
 
-**What it does.** `server.js` mounts about 35 route files over two Supabase databases (the "main" CyberCheck DB and a separate GCR DB). The API covers business owner login, dashboards, per-domain public sites, bookings, Stripe Connect and Square payments, SMS, reviews, rides, QR tracking, FareHarbor sync, Google Business Profile, menus and specials editing, and the Trip Swipe tourist app. The root scripts (about 230 `.js` files) fill and clean the GCR database from Google Places data and scraped restaurant menus.
+**What it does.** `server.js` mounts 31 route files (plus a few inline handlers) over two Supabase databases (the "main" CyberCheck DB and a separate GCR DB). The API covers business owner login, dashboards, per-domain public sites, bookings, Stripe Connect and Square payments, SMS, reviews, rides, QR tracking, FareHarbor sync, Google Business Profile, menus and specials editing, and the Trip Swipe tourist app. The root scripts (about 230 `.js` files) fill and clean the GCR database from Google Places data and scraped restaurant menus.
 
-**Status.** Partial. The API is real and complete enough to deploy, but `CLAUDE.md` and the old README say the live GCR API is now [`gcr-api-clean`](https://github.com/CultureReset/gcr-api-clean). The repo is also a mix of the API, one-off scripts, exports, and status notes written in May to July 2026. There are no tests (`CLAUDE.md` says "No test suite or linter configured"; I did not run anything).
+**Status.** Partial. The API is real and complete enough to deploy, but `CLAUDE.md` and the old README say the live GCR API is now [`gcr-api-clean`](https://github.com/CultureReset/gcr-api-clean). The repo is also a mix of the API, one-off scripts, exports, and status notes written in May to July 2026. There are no tests (`CLAUDE.md` says "No test suite or linter configured"; nothing in `package.json` runs tests). The code was read and route-checked statically; the server was not started.
 
 ## Where it fits
 
@@ -18,7 +18,7 @@ This is the older CyberCheck / GCR generation, not the Ghost box. There is no Gh
 4. `db.js` gives the main Supabase client (`SUPABASE_URL`, `SUPABASE_SERVICE_KEY`). `gcr-db.js` gives a lazy GCR client (`GCR_SUPABASE_URL`, `GCR_SUPABASE_KEY`).
 5. Route files then do the work (table below). Config for `/api/site-data` falls back to a bundled `site-data.json` and overlays live rows from `businesses`, `site_content`, `media` and `reviews`; `POST /api/site-data` upserts into `site_data_store`.
 6. Background work in `server.js`: a 2-minute `setInterval` deletes expired `booking_holds`; an hourly job calls `/api/sms/send-day-of-waivers` between 7 and 9 AM; at start `runMigrations()` tries to add `rental_addons.image_url`. Vercel crons in `vercel.json` call other endpoints (see Run).
-7. `module-registry.js` is a small plug-in registry (`register`, `mountAll`, `getGrokTools`, `getManifest`) used by `modules/sms-automation` and `modules/social-manager`.
+7. `module-registry.js` is a small plug-in registry (`register`, `mountAll`, `getGrokTools`, `getManifest`). Its header says `server.js` calls `mountAll()`, **but `server.js` never requires it** and nothing else loads `modules/sms-automation` or `modules/social-manager`, so neither module is active. `modules/social-manager/index.js` also requires `./routes`, which does not exist in the repo.
 8. AI features go through `routes/ai-provider.js` (Anthropic, OpenAI, Groq, xAI/Grok, Gemini, Ollama, chosen by `AI_PROVIDER`).
 9. Data pipeline (not part of the server): scripts find Google place IDs, scrape restaurant sites with Playwright/Puppeteer, extract menus with Claude Haiku (`extract-*-haiku.js`, `agents/batch-extract-haiku.js`), fuzzy-match venues and events to GCR `entity` rows (`match-*`, `fuzzy-match-*`, `relink-*`, `scripts/`), de-duplicate (`dedupe-*`, `cleanup-*`) and import into Supabase (`import-*`, `insert-*`). Outputs are the JSON, CSV, XLSX and photo folders in the repo.
 
@@ -41,6 +41,38 @@ Route map (from `server.js` and `CLAUDE.md`):
 | `/api/photographer`, `/api/charter`, `/api/boat-rental`, `/api/availability`, `/api/live-photo` | same-named files | vertical booking modules and cross-platform availability search |
 | `/api/apps`, `/api/modules`, `/api/site`, `/api/user` | `apps.js`, `modules.js`, `site.js`, `user.js` | app catalog/installs and multi-tenant site/menu data |
 | `/api/health`, `/api/send-email`, `/api/site-data` | inline in `server.js` | health, generic email, site data |
+
+### Handler counts and auth (verified by grep of `routes/*.js`)
+
+Counts are `router.<verb>(` handlers per file. "Guard" says what protects them in code.
+
+| File | Handlers | Guard in code |
+|---|---|---|
+| `admin.js` | 254 | `/login` open; the rest use `adminRequired` (98 references) |
+| `dashboard.js` | 189 | `router.use(authRequired)` at line 82 |
+| `gcr.js` | 53 | None for public reads. `PATCH/POST/DELETE /admin/gcr/entities` call `verifyAdminToken`, which **base64-decodes the JWT payload and checks `role === 'admin'` without verifying the signature**, so a forged token passes. `POST /reindex/:slug` accepts a shared secret (`REINDEX_SECRET`, falling back to `JWT_SECRET`) or an admin JWT. Many writes (`/tourist/register`, `/claim`, `/lead-notify`, `/nfc-card-lead`, `/track`, `/settings`, `/sales-page/:pageId`, `/menu-themes/...`) have no guard in the router. GET responses get `Cache-Control: s-maxage=86400` |
+| `public.js` | 51 | none (per-domain public API); `send-reminders` cron route checks `CRON_SECRET` |
+| `site.js` | 41 | `authRequired` |
+| `update-link.js` | 36 | 5 references; tokenized public form at `/update/:token` |
+| `user.js` | 34 | 2 references |
+| `tourist.js` | 30 | local `touristAuth` and `touristOrAdminAuth` functions |
+| `qr.js` | 25 | `authRequired` on 13; cron digests check `CRON_SECRET` |
+| `photographer.js` | 17 | `authRequired` |
+| `reviews.js`, `stripe.js` | 15 each | partly `authRequired`; `reviews/send-daily` checks `CRON_SECRET` |
+| `charter.js`, `boat-rental.js`, `rides.js` | 13, 11, 11 | partly `authRequired`; `rides/expire` checks `CRON_SECRET` |
+| `google-business.js` | 10 | partly `authRequired` (OAuth callback is public) |
+| `sms.js` | 9 | **none**: `inbound`, `reply`, `inbox`, `thread/:phone`, `send`, `blast` take `site_id` from the request. The three cron GETs (`send-reminders`, `send-day-of-waivers`, `send-daily-menu-prompts`) only check `CRON_SECRET` **if it is set** |
+| `tourist-groups.js`, `tourist-auth.js` | 9, 8 | none in the router (tourist token is read inside handlers; not traced) |
+| `square.js`, `fareharbor.js`, `admin-tourists.js`, `modules.js`, `apps.js` | 8, 7, 7, 7, 3 | `authRequired` / `adminRequired` |
+| `webhooks.js` | 4 | `stripe`, `twilio`, `google`, `sendblue`; Stripe signature checked, none seen for the others |
+| `analytics.js`, `availability.js`, `live-photo.js`, `links.js` | 5, 3, 4, 1 | none |
+| `simple-menu-edit.js` | 6 | none (slug-based menu editor) |
+| `menu-edit.js` | 6 | `x-link-passcode` header compared with a hard-coded passcode. **Not mounted** in `server.js` |
+| `setup-questions.js` | (two routers) | `publicRouter` at `/api/tourist`, `adminRouter` at `/api/admin/setup-questions` |
+| `ai-provider.js` | 0 | helper, not a router |
+| `modules/sms-automation/routes.js` | 11 | `authRequired`, but the module is never mounted |
+
+Inline in `server.js`: `GET /`, `POST /api/send-email`, `POST /api/upload-image`, `GET` and `POST /api/site-data`, `GET /api/health`.
 
 ## What's inside
 
@@ -92,18 +124,22 @@ Env var names used in code: `SUPABASE_URL`, `SUPABASE_SERVICE_KEY`, `SUPABASE_AN
 Branch `main`, commits since 2026-11-07:
 
 - 2026-11-11: README rewritten (`6cab5c3`).
+- 2026-12-07: first README merged (#5, `a794ad2`), docs only.
 - 2026-11-17: Credentials redacted from seven JSON data exports (`4a46ce1`, #2): `backup-deleted-venues-2026-05-09.json`, `consolidation/CONSOLIDATED-ALL-TABLES.json`, `gulf-coast-radar-all-data.json`, `gulf-coast-radar-full-export.json`, `profiles-all-data.json`, `profiles-full-export.json`, `restaurants-ob-gs-places.json`.
 - 2026-11-17: The daily menu prompt SMS cron removed from `vercel.json` (`dde94a9`, #4).
 - 2026-11-29: `utils/sms.js` now skips `sms_log` inserts when there is no `site_id`, checks logger errors and retries without the metadata column (`4beee97`).
 
-Other remote branches (not reviewed): `chore/disable-daily-menu-prompt-cron`, `chore/redact-leaked-credentials`, `claude/cybercheck-twilio-hardcoding-pj7eyo`, `claude/repo-code-analysis-y4n1k7`, `claude/repo-modular-architecture-1qxzql`, `feature/square-payment`, `fix/sms-log-null-site-id`, `gcr-live-data`, `gcr-schema-migration`, `tourist-rewards-ui-wiring`, `unified-db-integration`.
+Other remote branches (not reviewed; `fix/strip-google-keys` is open fix work and was not touched): `chore/disable-daily-menu-prompt-cron`, `chore/redact-leaked-credentials`, `claude/cybercheck-twilio-hardcoding-pj7eyo`, `claude/repo-code-analysis-y4n1k7`, `claude/repo-modular-architecture-1qxzql`, `feature/square-payment`, `fix/sms-log-null-site-id`, `gcr-live-data`, `gcr-schema-migration`, `tourist-rewards-ui-wiring`, `unified-db-integration`.
 
 ## Gaps and risks
 
-- **Committed credentials.** The redaction in #2 covered seven JSON exports only. My pattern scan still matched these tracked paths (values not shown, some may be placeholders or Google IDs): `data/circle-boats.js` (a JWT-style key on a line named `key`), `consolidation/FINAL-MERGED-ALL.json`, `consolidation/GOOGLE-PRIMARY-MERGED.json`, `MASTER-ALL-BUSINESSES.json`, `GCR-EVERYTHING.xlsx`, several `scraped-menus*/*/raw.json` files, `data-analysis/.../restaurants.csv` and `GCR_DIRECTORY_GULF_SHORES.csv`. Credentials already pushed stay in git history even after redaction, so rotate them.
-- **CORS** effectively allows every origin (the allow-list is ignored).
+- **Committed credentials.** Re-scanned `main` for JWTs, Google API keys, Stripe and Square key patterns. Only two tracked paths match: `data/circle-boats.js` (a Supabase JWT whose role is `anon`, public by design) and `GCR-EVERYTHING.xlsx` (a Google API key pattern inside the workbook). The credentials listed in the 2026-11-17 redaction (#2) no longer match in the seven JSON exports or in `consolidation/`, `scraped-menus*/` or the CSVs, but they remain in git history, so rotate them. `routes/menu-edit.js` has a hard-coded passcode (file not mounted). `.env.example` contains placeholders only.
+- **Forgeable admin check.** `verifyAdminToken` in `routes/gcr.js` does not verify the JWT signature (see the table above). Anyone who can reach the API can create, edit and delete GCR entities by sending a hand-made token.
+- **Open SMS and cron routes.** `/api/sms/send`, `/blast`, `/reply`, `/inbox` and `/thread/:phone` need no login, and the cron routes skip the secret check when `CRON_SECRET` is unset.
+- **Dead code.** `modules/` and `module-registry.js` are never loaded; `routes/menu-edit.js` is not mounted; `routes/*.bak` are old copies.
+- **CORS** effectively allows every origin (`server.js` ends the origin callback with `callback(null, true)`; the allow-list is ignored).
 - **Docs disagree with code.** `CLAUDE.md` says Twilio was removed, but `routes/webhooks.js` still has a `/api/webhooks/twilio` handler. `server.js` runs `setInterval` jobs that do not run reliably on Vercel serverless, as its own comment admits. The `/api/sms/send-reminders` cron and others rely on routes that are guarded by `CRON_SECRET`; I did not check each.
 - **Duplicates and clutter.** Superseded by `gcr-api-clean`; `routes/*.bak` files; about six near-identical master schema SQL files; `scraped-menus` and `scraped-menus 2`; `.gitignore` lists `data/`, `scraped-menus/`, `*.csv` and other files that are tracked anyway; empty files (`find-may-data.js`, `import-menus-fixed.js`); Office lock files (`~$*.xlsx`); folder names with stray quote characters (`"specialty-photos` etc.).
 - **Size.** Photos, exports and menus make the repo heavy (about 490 MB working tree; the 31 MB `gulf-coast-radar-full-export.json` alone).
 - **Hard-coded values.** A fixed `SITE_DATA_KEY` UUID and many business-specific cleanup scripts (`cleanup-cobalt.js`, `extract-bahama-bobs.js`, `insert-zekes.js`).
-- **Unverified.** I did not run the server or any script, and I did not read every one of the roughly 230 root scripts line by line; descriptions of them come from their names, headers and the notes in the repo.
+- **Not verified.** The server was not started and no script was run. The roughly 230 root scripts, 102 `agents/` files and 46 `scripts/` files were categorised by name and header, not read line by line. The bodies of the 189 dashboard and 254 admin handlers, the SQL files (about 90) and the 31 root `.md` notes were not compared with each other, so the live schema is not established. The tourist token checks in `tourist-groups.js` and `tourist-auth.js` were not traced.
